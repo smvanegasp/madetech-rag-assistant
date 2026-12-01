@@ -77,6 +77,8 @@ If Chroma is down or rejects the key, the app still starts: searches use BM25 on
 "Semantic search unavailable"), the connection is retried every 60s, and `/api/health` reports
 `"status": "degraded"` (still a 200, so deploys aren't blocked). Calls to OpenAI, Groq and Chroma
 retry only transient failures (network, 429, 5xx), a few seconds at most (`src/rag/retry.py`).
+Chroma requests time out after 10s (its client has none of its own), so a hung Chroma also
+falls back to BM25 instead of holding the chat until the Lambda's 120s limit.
 
 Hitting a daily cap returns a normal `done` answer (not `isError`), so the UI shows the message
 and doesn't retry. Caps: 50 chats per IP per day, 1000 overall, 10 contact messages per IP.
@@ -105,6 +107,9 @@ git-ignored `infra/terraform.tfvars` (`alert_email = "..."`).
   or falling back to keyword search ("Stream error" or "Semantic search unavailable" log lines,
   3+ in 15 min), contact email failing,
   Lambda errors, throttles, and slow requests (p90 > 60s). Keep those log lines stable.
+  These only fire when visitors use the app; it is a demo, so there is no always-on monitoring,
+  just `.github/workflows/health-check.yml` on the 1st of each month, which fails (GitHub emails)
+  unless `/api/health` says `healthy`.
 - **Chat logs:** DynamoDB items `pk=CHAT#<chat_id>`, `sk=MSG#<iso time>#<interaction_id>` with
   `user_message`, `llm_response`, `response_time_ms`; deleted by TTL after 180 days.
 - **Everything deploys on merge (unlike the other apps, infrastructure too):** after CI passes

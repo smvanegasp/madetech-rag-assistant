@@ -8,11 +8,28 @@ import threading
 import time
 
 import chromadb
+import httpx
+from chromadb.api.fastapi import FastAPI as _ChromaHTTP
 from openai import OpenAI
 
 from utils.models import Result
 
 from .retry import retry_transient
+
+# Chroma's HTTP client has no timeout (httpx.Client(timeout=None)), so a hung Chroma would hold
+# a chat until the Lambda's 120s limit instead of failing over to BM25. CloudClient always
+# builds this class, so its constructor is wrapped to bound every request, including the
+# identity check CloudClient makes while connecting. Normal calls take well under a second.
+CHROMA_TIMEOUT_SECONDS = 10.0
+_chroma_http_init = _ChromaHTTP.__init__
+
+
+def _chroma_http_init_with_timeout(self, system):
+    _chroma_http_init(self, system)
+    self._session.timeout = httpx.Timeout(CHROMA_TIMEOUT_SECONDS)
+
+
+_ChromaHTTP.__init__ = _chroma_http_init_with_timeout
 
 
 def get_chroma_collection(collection_name: str, api_key: str, tenant: str, database: str):
