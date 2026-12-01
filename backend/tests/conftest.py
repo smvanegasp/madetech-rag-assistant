@@ -12,6 +12,8 @@ from utils.models import HandbookDoc
 class FakeRAGService:
     """Stands in for RAGService: no Chroma, OpenAI or Groq calls (and no spend) in tests."""
 
+    semantic_search_available = True
+
     def __init__(self, delay: float = 0.0):
         self.delay = delay
 

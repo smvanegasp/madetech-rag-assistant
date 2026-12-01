@@ -73,7 +73,8 @@ async def lifespan(_: FastAPI):
     2. Loads all markdown handbook documents from data/handbook/
     3. Initializes the RAG service (Chroma Cloud connection + BM25 index)
 
-    If any of this fails, the server fails to start.
+    If any of this fails, the server fails to start, except the Chroma connection: without
+    it, searches use BM25 only and the connection is retried (see LazyChromaCollection).
     """
     global handbook_docs, rag_service
     try:
@@ -151,13 +152,20 @@ async def health_check():
     """
     Health check endpoint.
 
-    Returns server status and the count of loaded handbook documents.
-    Useful for monitoring, container orchestration, and debugging.
+    Returns server status, the count of loaded handbook documents, and whether semantic
+    (Chroma) search is connected. Status is "degraded" while searches fall back to BM25; it
+    stays a 200 because the app still answers (and the deploy check must not block a fix).
 
     Returns:
-        dict: {"status": "healthy", "documents_loaded": <count>}
+        dict: {"status": "healthy" | "degraded", "documents_loaded": <count>,
+               "semantic_search": <bool>}
     """
-    return {"status": "healthy", "documents_loaded": len(handbook_docs)}
+    semantic = bool(rag_service and rag_service.semantic_search_available)
+    return {
+        "status": "healthy" if semantic else "degraded",
+        "documents_loaded": len(handbook_docs),
+        "semantic_search": semantic,
+    }
 
 
 @app.get("/api/handbook")

@@ -5,11 +5,14 @@ FROM python:3.12-slim AS app
 
 COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
 
+# PYTHONUNBUFFERED: print() lines reach CloudWatch as they happen (alarms match them), not
+# when a buffer fills.
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_PROJECT_ENVIRONMENT=/opt/venv \
     PATH="/opt/venv/bin:$PATH" \
-    PORT=8080
+    PORT=8080 \
+    PYTHONUNBUFFERED=1
 
 WORKDIR /app
 

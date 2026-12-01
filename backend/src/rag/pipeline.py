@@ -14,7 +14,6 @@ import json
 from datetime import date
 
 from openai import OpenAI
-from tenacity import retry, stop_after_attempt, wait_exponential
 
 from utils.models import Result
 from utils.prompts import RAG_SYSTEM_PROMPT, TOOL_DECISION_SYSTEM_PROMPT
@@ -22,6 +21,7 @@ from utils.prompts import RAG_SYSTEM_PROMPT, TOOL_DECISION_SYSTEM_PROMPT
 from .query_rewriting import rewrite_query
 from .reranking import merge_chunks, rerank
 from .retrieval import fetch_context_unranked
+from .retry import retry_transient
 
 
 def completion(*args, **kwargs):
@@ -85,29 +85,37 @@ def fetch_context(
     embedding_model = config.get("embedding_model", "text-embedding-3-large")
     model = config.get("model", "groq/openai/gpt-oss-20b")
 
-    chunks1 = fetch_context_unranked(
-        original_question,
-        collection,
-        openai_client,
-        embedding_model,
-        retrieval_k,
-    )
+    bm25_index = config.get("bm25_index")
 
-    if use_rewriting:
-        rewritten_question = rewrite_query(original_question, history, model)
-        chunks2 = fetch_context_unranked(
-            rewritten_question,
+    try:
+        chunks1 = fetch_context_unranked(
+            original_question,
             collection,
             openai_client,
             embedding_model,
             retrieval_k,
         )
-        chunks = merge_chunks(chunks1, chunks2)
-    else:
-        chunks = chunks1
+
+        if use_rewriting:
+            rewritten_question = rewrite_query(original_question, history, model)
+            chunks2 = fetch_context_unranked(
+                rewritten_question,
+                collection,
+                openai_client,
+                embedding_model,
+                retrieval_k,
+            )
+            chunks = merge_chunks(chunks1, chunks2)
+        else:
+            chunks = chunks1
+    except Exception as e:
+        if bm25_index is None:
+            raise
+        # Stable log line: infra/monitoring.tf alarms on it.
+        print(f"Semantic search unavailable, using keyword search only: {type(e).__name__}: {e}")
+        return bm25_index.search(original_question, top_k=5)
 
     # Merge BM25 keyword search results if enabled
-    bm25_index = config.get("bm25_index")
     if bm25_index is not None:
         bm25_results = bm25_index.search(original_question, top_k=5)
         # Deduplicate by content prefix
@@ -153,14 +161,14 @@ def make_rag_messages(
     )
 
 
-@retry(wait=wait_exponential(multiplier=1, min=10, max=240), stop=stop_after_attempt(5))
+@retry_transient
 def _call_completion(model: str, messages: list[dict]) -> str:
     """Call LLM completion with retry on transient failures."""
     response = completion(model=model, messages=messages)
     return response.choices[0].message.content
 
 
-@retry(wait=wait_exponential(multiplier=1, min=10, max=240), stop=stop_after_attempt(5))
+@retry_transient
 def _call_completion_with_tools(model: str, messages: list[dict]):
     """
     Call LLM completion with the search_handbook tool available.

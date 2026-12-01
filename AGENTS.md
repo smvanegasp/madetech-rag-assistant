@@ -73,6 +73,11 @@ answer, sources and tool steps -> chat logged to DynamoDB. While the agent works
 comment lines go out every 15s (CloudFront drops an origin that is silent for 60s). The frontend
 parser (`frontend/services/sse.ts`) ignores them.
 
+If Chroma is down or rejects the key, the app still starts: searches use BM25 only (logging
+"Semantic search unavailable"), the connection is retried every 60s, and `/api/health` reports
+`"status": "degraded"` (still a 200, so deploys aren't blocked). Calls to OpenAI, Groq and Chroma
+retry only transient failures (network, 429, 5xx), a few seconds at most (`src/rag/retry.py`).
+
 Hitting a daily cap returns a normal `done` answer (not `isError`), so the UI shows the message
 and doesn't retry. Caps: 50 chats per IP per day, 1000 overall, 10 contact messages per IP.
 
@@ -97,7 +102,8 @@ git-ignored `infra/terraform.tfvars` (`alert_email = "..."`).
   `backend/src/ssm.py`. Set them with `cd backend && uv run python ../scripts/set_aws_secrets.py`
   (reads `.env`, asks for anything missing, restarts the Lambda). Never print them.
 - **Alarms** (SNS `nexus-alerts` -> email, after the subscription is confirmed): chats failing
-  ("Stream error" log line, 3+ in 15 min), contact email failing,
+  or falling back to keyword search ("Stream error" or "Semantic search unavailable" log lines,
+  3+ in 15 min), contact email failing,
   Lambda errors, throttles, and slow requests (p90 > 60s). Keep those log lines stable.
 - **Chat logs:** DynamoDB items `pk=CHAT#<chat_id>`, `sk=MSG#<iso time>#<interaction_id>` with
   `user_message`, `llm_response`, `response_time_ms`; deleted by TTL after 180 days.
