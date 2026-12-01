@@ -154,3 +154,35 @@ def test_rag_service_starts_when_chroma_rejects_the_key(monkeypatch, capsys):
     assert service.semantic_search_available is False
     assert service.bm25_index is not None
     assert "Semantic search unavailable" in capsys.readouterr().out
+
+
+def test_chroma_requests_time_out_when_chroma_hangs(monkeypatch):
+    """A Chroma that accepts the connection but never answers must fail fast (then BM25 takes
+    over), not hold the chat. Also fails if a chromadb upgrade stops honouring the timeout."""
+    import socket
+    import threading
+    import time
+
+    import chromadb
+
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+    accepted = []
+    threading.Thread(target=lambda: accepted.append(server.accept()), daemon=True).start()
+    monkeypatch.setattr(retrieval, "CHROMA_TIMEOUT_SECONDS", 0.5)
+
+    started = time.monotonic()
+    try:
+        with pytest.raises(ValueError, match="timed out"):  # chromadb wraps httpx.ReadTimeout
+            chromadb.CloudClient(
+                api_key="test",
+                tenant="test",
+                database="test",
+                cloud_host="127.0.0.1",
+                cloud_port=server.getsockname()[1],
+                enable_ssl=False,
+            )
+    finally:
+        server.close()
+    assert time.monotonic() - started < 5
