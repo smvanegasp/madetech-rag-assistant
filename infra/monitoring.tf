@@ -23,9 +23,11 @@ locals {
   # Stable log lines from the API (backend/src/app.py). Each filter is a custom metric, and the
   # account's first 10 are free across all of Sergio's apps (then $0.30/month each), so only the
   # two that page someone are kept. Other lines ("Chat rate limit reached (global)", "Failed to
-  # log chat message") are still searchable in the logs.
+  # log chat message") are still searchable in the logs. StreamError also counts searches that
+  # fell back to BM25 ("Semantic search unavailable": Chroma or embeddings down), which no
+  # longer crash the API, so the crash alarm wouldn't catch them.
   log_signals = {
-    StreamError  = "\"Stream error\""
+    StreamError  = "?\"Stream error\" ?\"Semantic search unavailable\""
     ContactError = "\"Contact endpoint error\""
   }
 }
@@ -46,7 +48,7 @@ resource "aws_cloudwatch_log_metric_filter" "signals" {
 
 resource "aws_cloudwatch_metric_alarm" "chat_failing" {
   alarm_name          = "${local.name}-chat-failing"
-  alarm_description   = "Chats failed 3+ times in 15 minutes (Groq/OpenAI/Chroma down, a key revoked or a spend limit hit). Visitors see \"I'm having trouble right now\"."
+  alarm_description   = "Chats failed, or searches fell back to keyword-only, 3+ times in 15 minutes (Groq/OpenAI/Chroma down, a key revoked or a spend limit hit). Search \"Stream error\" and \"Semantic search unavailable\" in the logs."
   namespace           = "Nexus"
   metric_name         = "StreamError"
   statistic           = "Sum"
@@ -76,7 +78,7 @@ resource "aws_cloudwatch_metric_alarm" "contact_failing" {
 
 resource "aws_cloudwatch_metric_alarm" "lambda_errors" {
   alarm_name          = "${local.name}-api-crashing"
-  alarm_description   = "The API function crashed or timed out (for example it can't start: missing SSM secret, Chroma unreachable)."
+  alarm_description   = "The API function crashed or timed out (for example it can't start: missing SSM secret). A Chroma outage doesn't crash it; see nexus-chat-failing."
   namespace           = "AWS/Lambda"
   metric_name         = "Errors"
   dimensions          = { FunctionName = aws_lambda_function.api.function_name }

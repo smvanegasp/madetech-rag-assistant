@@ -21,9 +21,9 @@ from openai import OpenAI
 from utils.models import HandbookDoc, Message, SourceChunk
 
 from .config_loader import load_config
-from .rag import get_chroma_collection
 from .rag.agent_pipeline import answer_question_agent, answer_question_agent_streamed
 from .rag.keyword_search import HandbookBM25Index
+from .rag.retrieval import LazyChromaCollection
 
 load_dotenv(override=True)
 
@@ -57,7 +57,9 @@ class RAGService:
         openai_api_key = os.getenv("OPENAI_API_KEY")
         if not openai_api_key:
             raise ValueError("OPENAI_API_KEY environment variable not set")
-        self.openai_client = OpenAI(api_key=openai_api_key)
+        # Bounded so a hung embedding call can't hold a chat until the Lambda's 120s timeout
+        # (the default is 600s); retry.py retries transient failures on top of the one here.
+        self.openai_client = OpenAI(api_key=openai_api_key, timeout=20.0, max_retries=1)
 
         chroma_api_key = os.getenv("CHROMA_API_KEY")
         if not chroma_api_key:
@@ -66,9 +68,17 @@ class RAGService:
         if not chroma_tenant:
             raise ValueError("TENANT_CHROMA environment variable not set")
 
-        self.collection = get_chroma_collection(
+        # Connects now if it can, but a Chroma outage or rejected key doesn't stop the app
+        # starting: searches use BM25 only until a later connection attempt succeeds.
+        self.collection = LazyChromaCollection(
             self.collection_name, chroma_api_key, chroma_tenant, self.chroma_database
         )
+        try:
+            self.collection.connect()
+        except Exception as e:
+            print(
+                f"Semantic search unavailable, using keyword search only: {type(e).__name__}: {e}"
+            )
 
         approach_desc = (
             "with_rewriting_and_reranking"
@@ -88,6 +98,11 @@ class RAGService:
             f"RAG service initialized ({approach_desc}, keyword_search={'on' if self.bm25_index else 'off'}) "
             f"with Chroma Cloud collection '{self.collection_name}'"
         )
+
+    @property
+    def semantic_search_available(self) -> bool:
+        """False while Chroma is unreachable and searches use BM25 only."""
+        return self.collection.connected
 
     def _extract_sources(self, chunks: list[Any], max_sources: int = 15) -> list[SourceChunk]:
         """

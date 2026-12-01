@@ -4,11 +4,15 @@ ChromaDB retrieval — embed query and fetch similar chunks.
 Uses OpenAI embeddings (not ChromaDB's built-in) to match the ingestion pipeline.
 """
 
+import threading
+import time
+
 import chromadb
 from openai import OpenAI
-from tenacity import retry, stop_after_attempt, wait_exponential
 
 from utils.models import Result
+
+from .retry import retry_transient
 
 
 def get_chroma_collection(collection_name: str, api_key: str, tenant: str, database: str):
@@ -28,7 +32,71 @@ def get_chroma_collection(collection_name: str, api_key: str, tenant: str, datab
     return chroma.get_collection(collection_name)
 
 
-@retry(wait=wait_exponential(multiplier=1, min=10, max=240), stop=stop_after_attempt(5))
+class ChromaUnavailableError(Exception):
+    """Chroma failed recently and the next connection attempt isn't due yet."""
+
+
+class LazyChromaCollection:
+    """
+    A Chroma collection that connects on first use instead of at startup.
+
+    If Chroma can't be reached or rejects the key, the app still starts (search falls back to
+    BM25) and the connection is tried again after `retry_after` seconds. A query that fails
+    drops the connection, so a key revoked while the Lambda is warm is noticed too.
+    """
+
+    def __init__(
+        self,
+        collection_name: str,
+        api_key: str,
+        tenant: str,
+        database: str,
+        retry_after: float = 60.0,
+        clock=time.monotonic,
+    ):
+        self._connect_args = (collection_name, api_key, tenant, database)
+        self.retry_after = retry_after
+        self._clock = clock
+        self._collection = None
+        self._failed_at: float | None = None
+        self._lock = threading.Lock()
+
+    @property
+    def connected(self) -> bool:
+        return self._collection is not None
+
+    def connect(self):
+        """Return the collection, connecting if needed; raises if Chroma is unavailable."""
+        collection = self._collection
+        if collection is not None:
+            return collection
+        with self._lock:
+            if self._collection is not None:
+                return self._collection
+            if self._failed_at is not None and self._clock() - self._failed_at < self.retry_after:
+                raise ChromaUnavailableError("Chroma failed recently; not retrying yet")
+            try:
+                self._collection = get_chroma_collection(*self._connect_args)
+            except Exception:
+                self._failed_at = self._clock()
+                raise
+            self._failed_at = None
+            print(f"✓ Connected to Chroma Cloud collection '{self._connect_args[0]}'")
+            return self._collection
+
+    def query(self, **kwargs):
+        collection = self.connect()
+        try:
+            return collection.query(**kwargs)
+        except Exception:
+            with self._lock:
+                if self._collection is collection:
+                    self._collection = None
+                    self._failed_at = self._clock()
+            raise
+
+
+@retry_transient
 def fetch_context_unranked(
     question: str,
     collection,
@@ -41,7 +109,7 @@ def fetch_context_unranked(
 
     Uses OpenAI embeddings (must match ingestion model). ChromaDB returns
     documents and metadatas, which we wrap as Result objects.
-    Retries on transient API failures with exponential backoff.
+    Retries transient API failures (see retry.py).
     """
     response = openai_client.embeddings.create(
         model=embedding_model,

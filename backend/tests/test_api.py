@@ -20,7 +20,19 @@ def parse_sse(text: str) -> list[tuple[str, dict]]:
 
 
 def test_health(client):
-    assert client.get("/api/health").json() == {"status": "healthy", "documents_loaded": 1}
+    assert client.get("/api/health").json() == {
+        "status": "healthy",
+        "documents_loaded": 1,
+        "semantic_search": True,
+    }
+
+
+def test_health_degraded_without_chroma(client, monkeypatch):
+    monkeypatch.setattr(app_module.rag_service, "semantic_search_available", False)
+    response = client.get("/api/health")
+    assert response.status_code == 200
+    assert response.json()["status"] == "degraded"
+    assert response.json()["semantic_search"] is False
 
 
 def test_handbook(client):

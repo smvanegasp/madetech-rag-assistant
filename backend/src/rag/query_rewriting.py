@@ -4,9 +4,9 @@ Query rewriting — turn follow-up questions into standalone search queries.
 E.g. "What about parental leave?" + history → "parental leave policy Made Tech"
 """
 
-from tenacity import retry, stop_after_attempt, wait_exponential
-
 from utils.prompts import REWRITE_QUERY_SYSTEM_PROMPT
+
+from .retry import retry_transient
 
 
 def completion(*args, **kwargs):
@@ -17,7 +17,7 @@ def completion(*args, **kwargs):
     return litellm_completion(*args, **kwargs)
 
 
-@retry(wait=wait_exponential(multiplier=1, min=10, max=240), stop=stop_after_attempt(5))
+@retry_transient
 def rewrite_query(
     question: str,
     history: list[dict],

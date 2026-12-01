@@ -9,7 +9,7 @@ An agentic RAG chatbot that helps employees find answers across 161 company hand
 ## Key Features
 
 - **Agentic architecture** — OpenAI Agents SDK with `@function_tool` decorators. The LLM autonomously decides when to search, plan multi-step queries, or answer directly.
-- **Hybrid search** — Combines semantic search (OpenAI embeddings + ChromaDB) with BM25 keyword search for exact term matching (ISO 27001, BPSS, etc.).
+- **Hybrid search** — Combines semantic search (OpenAI embeddings + ChromaDB) with BM25 keyword search for exact term matching (ISO 27001, BPSS, etc.). If Chroma is unreachable, search falls back to BM25 alone instead of failing.
 - **Multi-step planning** — `plan_searches` tool executes multiple handbook searches at once for comparison questions, with cross-search deduplication.
 - **Real-time transparency** — SSE streaming shows each tool step as it happens (live checklist with progress indicators).
 - **Smart routing** — Structural questions ("What roles exist?") answered from the system prompt. Follow-ups resolved via tool-call query rewriting. Greetings handled without search.

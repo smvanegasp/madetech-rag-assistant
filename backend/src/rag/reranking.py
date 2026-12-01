@@ -5,10 +5,11 @@ ChromaDB returns cosine-similar chunks; this step lets an LLM refine the order.
 """
 
 from pydantic import BaseModel, Field
-from tenacity import retry, stop_after_attempt, wait_exponential
 
 from utils.models import Result
 from utils.prompts import RERANK_CHUNKS_SYSTEM_PROMPT
+
+from .retry import retry_transient
 
 
 def completion(*args, **kwargs):
@@ -66,7 +67,7 @@ def _repair_concatenated_order(concatenated: int, n: int) -> list[int] | None:
     return result if len(result) == n and i == len(s) else None
 
 
-@retry(wait=wait_exponential(multiplier=1, min=10, max=240), stop=stop_after_attempt(5))
+@retry_transient
 def rerank(question: str, chunks: list[Result], model: str) -> list[Result]:
     """
     Ask an LLM to reorder chunks by relevance to the question.
